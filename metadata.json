@@ -1,0 +1,6 @@
+{
+  "name": "PocketEdge Studio",
+  "description": "Offline multimodal AI studio and GitHub-ready Android APK builder for Gemma 4 E2B IT (LiteRT-LM) and Llama GGUF models.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
