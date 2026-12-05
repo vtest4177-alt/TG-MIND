@@ -41,6 +41,7 @@ function generateGitHubWorkflow(config: AppBuildConfig): string {
         run: |
           if [ ! -d "app/src/main/cpp/llama.cpp" ]; then
             git clone --depth 1 https://github.com/ggml-org/llama.cpp.git app/src/main/cpp/llama.cpp
+            cd app/src/main/cpp/llama.cpp && git submodule update --init --recursive
           fi
 `
     : '';
@@ -129,6 +130,7 @@ function generateAppBuildGradle(config: AppBuildConfig): string {
         externalNativeBuild {
             cmake {
                 cppFlags += listOf("-O3", "-std=c++17")
+                arguments += listOf("-DANDROID_PLATFORM=android-26", "-DANDROID_ABI=arm64-v8a")
             }
         }`
     : '';
@@ -243,7 +245,11 @@ import com.google.ai.edge.litertlm.EngineConfig`
         liteRtConversation = engine.createConversation()
     }
 
-    private fun runLiteRt(prompt: String, imageUri: Uri?): String {
+    private suspend fun runLiteRt(
+        prompt: String,
+        imageUri: Uri?,
+        onChunk: (String) -> Unit
+    ): String {
         val conversation = liteRtConversation ?: error("LiteRT model is not loaded yet.")
         val contentList = mutableListOf<Content>()
         if (imageUri != null) {
@@ -253,15 +259,31 @@ import com.google.ai.edge.litertlm.EngineConfig`
             }
         }
         contentList.add(Content.Text(prompt))
-        val response = conversation.sendMessage(Contents.of(contentList))
-        return response.toString()
+        val fullBuilder = StringBuilder()
+        conversation.sendMessageAsync(Contents.of(contentList)).collect { chunkMsg ->
+            val piece = chunkMsg.contents.contents
+                .filterIsInstance<Content.Text>()
+                .joinToString("") { it.text }
+            if (piece.isNotEmpty()) {
+                fullBuilder.append(piece)
+                val snapshot = fullBuilder.toString()
+                withContext(Dispatchers.Main) {
+                    onChunk(snapshot)
+                }
+            }
+        }
+        return fullBuilder.toString().ifBlank { "No response generated." }
     }`
     : `
     private fun loadLiteRtModel(modelFile: File, supportsVision: Boolean) {
         error("LiteRT engine was not enabled in this build.")
     }
 
-    private fun runLiteRt(prompt: String, imageUri: Uri?): String {
+    private suspend fun runLiteRt(
+        prompt: String,
+        imageUri: Uri?,
+        onChunk: (String) -> Unit
+    ): String {
         error("LiteRT engine was not enabled in this build.")
     }`;
 
@@ -316,11 +338,19 @@ ${llamaLogic}
         activeModel = model
     }
 
-    suspend fun generate(prompt: String, imageUri: Uri? = null): String = withContext(Dispatchers.IO) {
+    suspend fun generate(
+        prompt: String,
+        imageUri: Uri? = null,
+        onChunk: (String) -> Unit = {}
+    ): String = withContext(Dispatchers.IO) {
         val current = activeModel ?: error("Please download and load an offline model first.")
         return@withContext when (current.engine) {
-            "litert" -> runLiteRt(prompt, imageUri)
-            "gguf" -> runGguf(prompt)
+            "litert" -> runLiteRt(prompt, imageUri, onChunk)
+            "gguf" -> runGguf(prompt).also { resultText ->
+                withContext(Dispatchers.Main) {
+                    onChunk(resultText)
+                }
+            }
             else -> error("Unsupported engine: \${current.engine}")
         }
     }
@@ -358,6 +388,7 @@ function generateLlamaCppNative(pkg: string): string {
 
 static llama_model* g_model = nullptr;
 static llama_context* g_ctx = nullptr;
+static int g_ctx_size = 4096;
 
 extern "C" {
 
@@ -378,8 +409,9 @@ Java_${jniPrefix}_engine_LlamaCppBridge_initModel(
         return JNI_FALSE;
     }
 
+    g_ctx_size = static_cast<int>(context_size);
     llama_context_params ctx_params = llama_context_default_params();
-    ctx_params.n_ctx = static_cast<uint32_t>(context_size);
+    ctx_params.n_ctx = static_cast<uint32_t>(g_ctx_size);
     ctx_params.n_threads = 4;
     g_ctx = llama_init_from_model(g_model, ctx_params);
 
@@ -392,8 +424,20 @@ Java_${jniPrefix}_engine_LlamaCppBridge_generateText(
         jobject /* this */,
         jstring prompt_jstr,
         jint max_tokens) {
-    if (!g_model || !g_ctx) {
+    if (!g_model) {
         return env->NewStringUTF("Error: GGUF model not initialized.");
+    }
+
+    if (g_ctx) {
+        llama_free(g_ctx);
+        g_ctx = nullptr;
+    }
+    llama_context_params ctx_params = llama_context_default_params();
+    ctx_params.n_ctx = static_cast<uint32_t>(g_ctx_size);
+    ctx_params.n_threads = 4;
+    g_ctx = llama_init_from_model(g_model, ctx_params);
+    if (!g_ctx) {
+        return env->NewStringUTF("Error: Could not allocate llama context.");
     }
 
     const char* prompt_cstr = env->GetStringUTFChars(prompt_jstr, nullptr);
@@ -466,6 +510,9 @@ function generateCMakeLists(): string {
   return `cmake_minimum_required(VERSION 3.22.1)
 project("tgmind_llama")
 
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
 set(LLAMA_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(LLAMA_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(LLAMA_BUILD_SERVER OFF CACHE BOOL "" FORCE)
@@ -479,7 +526,9 @@ add_library(tgmind_llama SHARED
 )
 
 target_link_libraries(tgmind_llama
+    PRIVATE
     llama
+    ggml
     android
     log
 )
@@ -699,10 +748,21 @@ fun EdgeGalleryApp(appTitle: String, showHfToken: Boolean, enableGauthMath: Bool
     val catalog = remember { ModelCatalogRepository.loadCatalog(context) }
 
     var currentScreen by remember { mutableStateOf(EdgeTaskScreen.HOME) }
+    var pendingTaskScreen by remember { mutableStateOf<EdgeTaskScreen?>(null) }
     var activeModelName by remember { mutableStateOf("No model loaded") }
-    var statusText by remember { mutableStateOf("Tap Model Manager to download Gemma 4 E2B IT or Llama GGUF.") }
+    var statusText by remember { mutableStateOf("Step 1: Download Gemma 4 E2B IT or Llama GGUF in Model Manager first.") }
     var hfToken by remember { mutableStateOf("") }
     var downloadProgress by remember { mutableStateOf<Map<String, Float>>(emptyMap()) }
+
+    fun openTask(target: EdgeTaskScreen) {
+        if (router.activeModel == null) {
+            pendingTaskScreen = target
+            statusText = "Download and load an offline model first to continue."
+            currentScreen = EdgeTaskScreen.MODELS
+        } else {
+            currentScreen = target
+        }
+    }
 
     val messages = remember { mutableStateListOf<UiChatMessage>() }
     var inputText by remember { mutableStateOf("") }
@@ -722,7 +782,10 @@ fun EdgeGalleryApp(appTitle: String, showHfToken: Boolean, enableGauthMath: Bool
             TopAppBar(
                 navigationIcon = {
                     if (currentScreen != EdgeTaskScreen.HOME) {
-                        IconButton(onClick = { currentScreen = EdgeTaskScreen.HOME }) {
+                        IconButton(onClick = {
+                            pendingTaskScreen = null
+                            currentScreen = EdgeTaskScreen.HOME
+                        }) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                         }
                     } else {
@@ -802,7 +865,7 @@ fun EdgeGalleryApp(appTitle: String, showHfToken: Boolean, enableGauthMath: Bool
                             containerColor = Color(0xFFE8F0FE),
                             accentColor = Color(0xFF0B57D0),
                             icon = Icons.Default.ChatBubbleOutline,
-                            onClick = { currentScreen = EdgeTaskScreen.CHAT }
+                            onClick = { openTask(EdgeTaskScreen.CHAT) }
                         )
                     }
 
@@ -813,7 +876,7 @@ fun EdgeGalleryApp(appTitle: String, showHfToken: Boolean, enableGauthMath: Bool
                             containerColor = Color(0xFFF3E8FD),
                             accentColor = Color(0xFF681DA8),
                             icon = Icons.Default.ImageSearch,
-                            onClick = { currentScreen = EdgeTaskScreen.ASK_IMAGE }
+                            onClick = { openTask(EdgeTaskScreen.ASK_IMAGE) }
                         )
                     }
 
@@ -825,7 +888,7 @@ fun EdgeGalleryApp(appTitle: String, showHfToken: Boolean, enableGauthMath: Bool
                                 containerColor = Color(0xFFE6F4EA),
                                 accentColor = Color(0xFF137333),
                                 icon = Icons.Default.Calculate,
-                                onClick = { currentScreen = EdgeTaskScreen.GAUTHMATH }
+                                onClick = { openTask(EdgeTaskScreen.GAUTHMATH) }
                             )
                         }
                     }
@@ -837,7 +900,10 @@ fun EdgeGalleryApp(appTitle: String, showHfToken: Boolean, enableGauthMath: Bool
                             containerColor = Color(0xFFFEF7E0),
                             accentColor = Color(0xFFB06000),
                             icon = Icons.Default.DownloadForOffline,
-                            onClick = { currentScreen = EdgeTaskScreen.MODELS }
+                            onClick = {
+                                pendingTaskScreen = null
+                                currentScreen = EdgeTaskScreen.MODELS
+                            }
                         )
                     }
                 }
@@ -851,6 +917,21 @@ fun EdgeGalleryApp(appTitle: String, showHfToken: Boolean, enableGauthMath: Bool
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    if (pendingTaskScreen != null) {
+                        item {
+                            Card(
+                                shape = RoundedCornerShape(18.dp),
+                                colors = CardDefaults.cardColors(containerColor = Color(0xFFE8F0FE))
+                            ) {
+                                Text(
+                                    text = "Step 1: Download & Load an offline model below. You will enter your selected task automatically.",
+                                    modifier = Modifier.padding(14.dp),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color(0xFF0B57D0)
+                                )
+                            }
+                        }
+                    }
                     if (showHfToken) {
                         item {
                             OutlinedTextField(
@@ -863,7 +944,7 @@ fun EdgeGalleryApp(appTitle: String, showHfToken: Boolean, enableGauthMath: Bool
                     }
                     items(catalog) { model ->
                         val localFile = ModelCatalogRepository.getLocalModelFile(context, model)
-                        val isDownloaded = localFile.exists()
+                        var isDownloaded by remember(model.id) { mutableStateOf(localFile.exists()) }
                         val progress = downloadProgress[model.id]
                         Card(shape = RoundedCornerShape(20.dp)) {
                             Column(Modifier.padding(16.dp)) {
@@ -882,27 +963,48 @@ fun EdgeGalleryApp(appTitle: String, showHfToken: Boolean, enableGauthMath: Bool
                                     )
                                 }
                                 Spacer(Modifier.height(10.dp))
-                                Button(
-                                    onClick = {
-                                        scope.launch {
-                                            try {
-                                                statusText = "Downloading \${model.name}..."
-                                                val file = downloader.downloadModel(model, hfToken) { p ->
-                                                    downloadProgress = downloadProgress + (model.id to p)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(
+                                        onClick = {
+                                            scope.launch {
+                                                try {
+                                                    val file = if (localFile.exists()) {
+                                                        statusText = "Loading \${model.name} offline..."
+                                                        localFile
+                                                    } else {
+                                                        statusText = "Downloading \${model.name}..."
+                                                        downloader.downloadModel(model, hfToken) { p ->
+                                                            downloadProgress = downloadProgress + (model.id to p)
+                                                        }.also {
+                                                            downloadProgress = downloadProgress - model.id
+                                                            isDownloaded = true
+                                                        }
+                                                    }
+                                                    router.loadModel(model, file)
+                                                    activeModelName = model.name
+                                                    statusText = "Loaded \${model.name} — ready offline!"
+                                                    currentScreen = pendingTaskScreen ?: EdgeTaskScreen.HOME
+                                                    pendingTaskScreen = null
+                                                } catch (e: Exception) {
+                                                    downloadProgress = downloadProgress - model.id
+                                                    statusText = "Error: \${e.message}"
                                                 }
-                                                downloadProgress = downloadProgress - model.id
-                                                router.loadModel(model, file)
-                                                activeModelName = model.name
-                                                statusText = "Loaded \${model.name} offline!"
-                                                currentScreen = EdgeTaskScreen.HOME
-                                            } catch (e: Exception) {
-                                                downloadProgress = downloadProgress - model.id
-                                                statusText = "Error: \${e.message}"
                                             }
                                         }
+                                    ) {
+                                        Text(if (isDownloaded) "Load Offline" else "Download (\${model.sizeGb} GB)")
                                     }
-                                ) {
-                                    Text(if (isDownloaded) "Load Offline" else "Download (\${model.sizeGb} GB)")
+                                    if (isDownloaded) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                localFile.delete()
+                                                isDownloaded = false
+                                                statusText = "Removed \${model.name} from device storage."
+                                            }
+                                        ) {
+                                            Text("Delete")
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -917,6 +1019,7 @@ fun EdgeGalleryApp(appTitle: String, showHfToken: Boolean, enableGauthMath: Bool
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(padding)
+                        .imePadding()
                         .padding(12.dp)
                 ) {
                     LazyColumn(
@@ -1007,15 +1110,25 @@ fun EdgeGalleryApp(appTitle: String, showHfToken: Boolean, enableGauthMath: Bool
                                 }
                                 val img = attachedImage
                                 messages.add(UiChatMessage(true, rawPrompt, img))
+                                val replyIndex = messages.size
+                                messages.add(UiChatMessage(false, "Thinking locally..."))
                                 inputText = ""
                                 attachedImage = null
                                 isGenerating = true
                                 scope.launch {
                                     try {
-                                        val reply = router.generate(finalPrompt, img)
-                                        messages.add(UiChatMessage(false, reply))
+                                        val reply = router.generate(finalPrompt, img) { partial ->
+                                            if (replyIndex < messages.size) {
+                                                messages[replyIndex] = UiChatMessage(false, partial)
+                                            }
+                                        }
+                                        if (replyIndex < messages.size) {
+                                            messages[replyIndex] = UiChatMessage(false, reply)
+                                        }
                                     } catch (e: Exception) {
-                                        messages.add(UiChatMessage(false, "Error: \${e.message}"))
+                                        if (replyIndex < messages.size) {
+                                            messages[replyIndex] = UiChatMessage(false, "Error: \${e.message}")
+                                        }
                                     } finally {
                                         isGenerating = false
                                     }

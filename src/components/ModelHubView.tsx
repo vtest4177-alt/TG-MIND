@@ -5,7 +5,7 @@ import { CATALOG_MODELS, GITHUB_REFERENCE_REPOS } from '../data/modelsCatalog';
 interface ModelHubViewProps {
   selectedModelIds: string[];
   onToggleModel: (modelId: string) => void;
-  onGoToBuilder: () => void;
+  onGoToGetApk: () => void;
 }
 
 type FilterTab = 'all' | 'litert' | 'gguf' | 'vision' | 'math';
@@ -13,7 +13,7 @@ type FilterTab = 'all' | 'litert' | 'gguf' | 'vision' | 'math';
 export const ModelHubView: React.FC<ModelHubViewProps> = ({
   selectedModelIds,
   onToggleModel,
-  onGoToBuilder,
+  onGoToGetApk,
 }) => {
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [activeFilter, setActiveFilter] = useState<FilterTab>('all');
@@ -36,24 +36,24 @@ export const ModelHubView: React.FC<ModelHubViewProps> = ({
   }, [searchQuery, activeFilter]);
 
   return (
-    <div className="flex flex-col gap-8">
-      {/* Header & Filters */}
+    <div className="max-w-5xl mx-auto flex flex-col gap-7">
+      {/* Header & Primary Action */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <h2 className="text-xl font-semibold text-[#1F2328] dark:text-[#E6EDF3]">
-            Model Gallery &amp; Open-Source Repositories
+            Android Offline Model Manager
           </h2>
           <p className="text-sm text-[#5F6368] dark:text-[#9AA0A6] mt-1">
-            Select which Gemma, Llama, and Gauthmath-style math models are bundled in TG MIND AI&apos;s built-in downloader.
+            Choose which Gemma 4, Llama, and Gauthmath AI models your phone app can download and run offline.
           </p>
         </div>
 
         <button
           type="button"
-          onClick={onGoToBuilder}
-          className="px-4 py-2 bg-white dark:bg-[#161B22] border border-[#E1E5EC] dark:border-[#262C36] hover:border-[#0B57D0] text-xs font-semibold text-[#1F2328] dark:text-[#E6EDF3] rounded-full whitespace-nowrap shrink-0 self-start md:self-auto"
+          onClick={onGoToGetApk}
+          className="px-4 py-2 bg-[#0B57D0] hover:bg-[#0842A0] dark:bg-[#A8C7FA] text-xs font-semibold text-white dark:text-[#062E6F] rounded-full whitespace-nowrap shrink-0 self-start md:self-auto"
         >
-          Configure APK ({selectedModelIds.length} Selected)
+          Get APK ({selectedModelIds.length} Selected)
         </button>
       </div>
 
@@ -76,8 +76,8 @@ export const ModelHubView: React.FC<ModelHubViewProps> = ({
               ['all', 'All Models'],
               ['litert', 'Gemma LiteRT'],
               ['gguf', 'Llama / GGUF'],
-              ['vision', 'Vision'],
-              ['math', 'Gauthmath Solver'],
+              ['vision', 'Photo + Text'],
+              ['math', 'Gauthmath'],
             ] as const
           ).map(([id, label]) => (
             <button
@@ -103,11 +103,11 @@ export const ModelHubView: React.FC<ModelHubViewProps> = ({
             No matching offline models found.
           </p>
           <p className="text-xs text-[#5F6368] dark:text-[#9AA0A6] mt-1">
-            Try clearing your search query or switching to All Models.
+            Try clearing your search or switching back to All Models.
           </p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {filteredModels.map((model) => {
             const isSelected = selectedModelIds.includes(model.id);
             return (
@@ -119,7 +119,7 @@ export const ModelHubView: React.FC<ModelHubViewProps> = ({
                     : 'border-[#E1E5EC] dark:border-[#262C36]'
                 }`}
               >
-                <div className="flex flex-col gap-2.5">
+                <div className="flex flex-col gap-2">
                   <div className="flex items-start justify-between gap-3">
                     <h3 className="text-base font-semibold text-[#1F2328] dark:text-[#E6EDF3]">
                       {model.name}
@@ -131,22 +131,17 @@ export const ModelHubView: React.FC<ModelHubViewProps> = ({
                     )}
                   </div>
 
-                  {/* Zero-pill metadata line */}
+                  {/* Clean zero-pill metadata line */}
                   <div className="text-xs font-mono tabular-nums text-[#5F6368] dark:text-[#9AA0A6]">
-                    {model.formatLabel} · {model.sizeGb.toFixed(2)} GB · {model.minRamGb} GB RAM ·{' '}
-                    {model.supportsVision ? 'Vision + Text' : 'Text'}
-                    {model.supportsMathSolver ? ' · Math Solver' : ''}
+                    {model.sizeGb.toFixed(2)} GB · {model.minRamGb} GB RAM ·{' '}
+                    {model.supportsVision ? 'Photo + Text' : 'Text'}
+                    {model.supportsMathSolver ? ' · Math Solver' : ''} ·{' '}
+                    {model.requiresHfToken ? 'Free HF Token' : 'No Token Needed'}
                   </div>
 
                   <p className="text-sm text-[#444746] dark:text-[#B4BEC8] leading-relaxed">
                     {model.summary}
                   </p>
-
-                  {model.requiresHfToken && (
-                    <p className="text-xs text-[#B06000] dark:text-[#FDD663]">
-                      Requires free Hugging Face Read Token for gated Gemma download.
-                    </p>
-                  )}
                 </div>
 
                 <div className="pt-3 border-t border-[#E1E5EC] dark:border-[#262C36] flex items-center justify-between gap-3">
@@ -172,12 +167,12 @@ export const ModelHubView: React.FC<ModelHubViewProps> = ({
                     {isSelected ? (
                       <>
                         <Check className="w-3.5 h-3.5" />
-                        In APK
+                        Included
                       </>
                     ) : (
                       <>
                         <Plus className="w-3.5 h-3.5" />
-                        Add to APK
+                        Add
                       </>
                     )}
                   </button>
@@ -189,13 +184,13 @@ export const ModelHubView: React.FC<ModelHubViewProps> = ({
       )}
 
       {/* Open-Source GitHub Reference Repos */}
-      <section className="pt-4 border-t border-[#E1E5EC] dark:border-[#262C36] flex flex-col gap-4">
+      <section className="pt-4 border-t border-[#E1E5EC] dark:border-[#262C36] flex flex-col gap-3">
         <div>
           <h3 className="text-base font-semibold text-[#1F2328] dark:text-[#E6EDF3]">
-            Open-Source GitHub Repositories Used &amp; Referenced
+            Powered by Open-Source Edge AI Projects
           </h3>
-          <p className="text-xs text-[#5F6368] dark:text-[#9AA0A6] mt-1">
-            Official Android edge AI projects and inference runtimes powering your generated APK.
+          <p className="text-xs text-[#5F6368] dark:text-[#9AA0A6] mt-0.5">
+            Official Android edge runtimes included automatically in your generated APK.
           </p>
         </div>
 
@@ -203,9 +198,9 @@ export const ModelHubView: React.FC<ModelHubViewProps> = ({
           {GITHUB_REFERENCE_REPOS.map((repo) => (
             <div
               key={repo.id}
-              className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-[#F8FAFD] dark:hover:bg-[#1C222B] transition-colors"
+              className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
             >
-              <div className="flex flex-col gap-1">
+              <div className="flex flex-col gap-0.5">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-sm font-semibold text-[#1F2328] dark:text-[#E6EDF3]">
                     {repo.name}
@@ -215,9 +210,6 @@ export const ModelHubView: React.FC<ModelHubViewProps> = ({
                   </span>
                 </div>
                 <p className="text-xs text-[#444746] dark:text-[#B4BEC8]">{repo.summary}</p>
-                <div className="text-xs font-mono text-[#5F6368] dark:text-[#9AA0A6]">
-                  {repo.focus}
-                </div>
               </div>
 
               <a
@@ -226,7 +218,7 @@ export const ModelHubView: React.FC<ModelHubViewProps> = ({
                 rel="noreferrer"
                 className="px-4 py-1.5 bg-[#F1F4F9] dark:bg-[#21262D] hover:bg-[#E8F0FE] dark:hover:bg-[#1D2D49] rounded-full text-xs font-semibold text-[#0B57D0] dark:text-[#A8C7FA] flex items-center gap-1.5 whitespace-nowrap shrink-0 self-start sm:self-center"
               >
-                View Repo
+                GitHub
                 <ExternalLink className="w-3.5 h-3.5" />
               </a>
             </div>

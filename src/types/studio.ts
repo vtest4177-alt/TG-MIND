@@ -1,4 +1,4 @@
-export type WorkspaceView = 'gallery' | 'studio' | 'models' | 'builder' | 'guide';
+export type WorkspaceView = 'gallery' | 'studio' | 'models' | 'get-apk';
 
 export type ModelEngine = 'litert' | 'gguf';
 

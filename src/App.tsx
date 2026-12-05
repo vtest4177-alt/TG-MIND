@@ -1,22 +1,19 @@
 import React, { useEffect, useState } from 'react';
 import {
-  BookOpen,
   Cpu,
   Download,
-  FolderGit2,
   Home,
   Menu,
-  MessageSquare,
   Moon,
   PackageCheck,
+  Smartphone,
   Sun,
   X,
 } from 'lucide-react';
-import { ApkBuilderView } from './components/ApkBuilderView';
 import { EdgeGalleryHomeView } from './components/EdgeGalleryHomeView';
+import { GetApkView } from './components/GetApkView';
 import { LiveStudioView } from './components/LiveStudioView';
 import { ModelHubView } from './components/ModelHubView';
-import { UrduGuideView } from './components/UrduGuideView';
 import { AppBuildConfig, WorkspaceView } from './types/studio';
 import { exportAndroidRepoZip } from './utils/androidRepoGenerator';
 
@@ -46,17 +43,15 @@ const NAV_ITEMS: Array<{
   label: string;
   icon: React.ComponentType<{ className?: string }>;
 }> = [
-  { id: 'gallery', label: 'Edge Gallery', icon: Home },
-  { id: 'studio', label: 'AI Studio', icon: MessageSquare },
+  { id: 'gallery', label: 'Gallery', icon: Home },
   { id: 'models', label: 'Models', icon: Cpu },
-  { id: 'builder', label: 'APK Builder', icon: FolderGit2 },
-  { id: 'guide', label: 'Urdu Guide', icon: BookOpen },
+  { id: 'get-apk', label: 'Get APK', icon: Smartphone },
 ];
 
 export default function App() {
   const [activeView, setActiveView] = useState<WorkspaceView>('gallery');
   const [studioPreset, setStudioPreset] = useState<'general' | 'vision' | 'gauthmath'>(
-    'gauthmath'
+    'general'
   );
   const [drawerOpen, setDrawerOpen] = useState<boolean>(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -123,7 +118,7 @@ export default function App() {
     setIsExportingHeader(true);
     try {
       const filename = await exportAndroidRepoZip(buildConfig);
-      showToast(`Exported ${filename} — upload to GitHub Actions to compile your .apk.`);
+      showToast(`Exported ${filename} — GitHub par upload karke APK build karein.`);
     } finally {
       setIsExportingHeader(false);
     }
@@ -141,7 +136,7 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-[#F8FAFD] dark:bg-[#0E1117] text-[#1F2328] dark:text-[#E6EDF3] flex flex-col">
-      {/* Slide-out Edge Gallery Drawer (Mobile & Optional Desktop Menu) */}
+      {/* Slide-out Edge Gallery Drawer */}
       {drawerOpen && (
         <div
           className="fixed inset-0 bg-black/40 z-40"
@@ -170,7 +165,9 @@ export default function App() {
         <nav className="flex-1 p-3 flex flex-col gap-1">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
-            const isActive = activeView === item.id;
+            const isActive =
+              activeView === item.id ||
+              (item.id === 'gallery' && activeView === 'studio');
             return (
               <button
                 key={item.id}
@@ -207,9 +204,8 @@ export default function App() {
         </div>
       </aside>
 
-      {/* Google AI Edge Gallery Top Bar (3-zone contract) */}
+      {/* Google AI Edge Gallery Top Bar */}
       <header className="h-16 px-4 sm:px-6 border-b border-[#E1E5EC] dark:border-[#262C36] bg-white/90 dark:bg-[#161B22]/90 backdrop-blur flex items-center justify-between gap-6 sticky top-0 z-30">
-        {/* Zone 1: Drawer icon + Brand wordmark */}
         <div className="flex items-center gap-3 shrink-0">
           <button
             type="button"
@@ -228,10 +224,11 @@ export default function App() {
           </button>
         </div>
 
-        {/* Zone 2: Clean single-line text nav links */}
         <nav className="hidden md:flex items-center gap-7 text-sm font-medium">
           {NAV_ITEMS.map((item) => {
-            const isActive = activeView === item.id;
+            const isActive =
+              activeView === item.id ||
+              (item.id === 'gallery' && activeView === 'studio');
             return (
               <button
                 key={item.id}
@@ -249,7 +246,6 @@ export default function App() {
           })}
         </nav>
 
-        {/* Zone 3: Single primary action */}
         <div className="flex items-center gap-2.5 shrink-0">
           <button
             type="button"
@@ -281,28 +277,30 @@ export default function App() {
           />
         )}
 
-        {activeView === 'studio' && <LiveStudioView initialPreset={studioPreset} />}
+        {activeView === 'studio' && (
+          <LiveStudioView
+            initialPreset={studioPreset}
+            onBackHome={() => setActiveView('gallery')}
+          />
+        )}
 
         {activeView === 'models' && (
           <ModelHubView
             selectedModelIds={buildConfig.selectedModelIds}
             onToggleModel={handleToggleModel}
-            onGoToBuilder={() => setActiveView('builder')}
+            onGoToGetApk={() => setActiveView('get-apk')}
           />
         )}
 
-        {activeView === 'builder' && (
-          <ApkBuilderView
+        {activeView === 'get-apk' && (
+          <GetApkView
             config={buildConfig}
             onChangeConfig={setBuildConfig}
+            onDownloadZip={handleHeaderDownloadZip}
             onExportSuccess={(filename) =>
-              showToast(`Exported ${filename} — follow the Urdu Guide to build on GitHub.`)
+              showToast(`Exported ${filename} — upload to GitHub Actions to build your .apk.`)
             }
           />
-        )}
-
-        {activeView === 'guide' && (
-          <UrduGuideView onDownloadZip={handleHeaderDownloadZip} />
         )}
       </main>
 

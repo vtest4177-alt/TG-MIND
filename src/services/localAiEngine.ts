@@ -1,15 +1,4 @@
-import {
-  AutoModelForImageTextToText,
-  AutoProcessor,
-  env,
-  pipeline,
-  RawImage,
-  TextStreamer,
-} from '@huggingface/transformers';
 import type { ChatAttachment } from '../types/studio';
-
-env.allowLocalModels = false;
-env.useBrowserCache = true;
 
 export interface ModelLoadProgress {
   file: string;
@@ -23,26 +12,63 @@ export interface GenerationResult {
   tokensPerSec: number;
 }
 
-type TextPipelineInstance = Awaited<ReturnType<typeof pipeline<'text-generation'>>>;
-type VisionModelInstance = Awaited<ReturnType<typeof AutoModelForImageTextToText.from_pretrained>>;
-type ProcessorInstance = Awaited<ReturnType<typeof AutoProcessor.from_pretrained>>;
+let workerInstance: Worker | null = null;
+const loadedBrowserModelIds = new Set<string>();
 
-const loadedTextPipelines = new Map<string, TextPipelineInstance>();
-const loadedVisionModels = new Map<
-  string,
-  { model: VisionModelInstance; processor: ProcessorInstance }
->();
-
-export async function detectWebGpuSupport(): Promise<boolean> {
-  if (typeof navigator === 'undefined') return false;
-  const nav = navigator as Navigator & { gpu?: { requestAdapter: () => Promise<unknown> } };
-  if (!nav.gpu) return false;
-  try {
-    const adapter = await nav.gpu.requestAdapter();
-    return Boolean(adapter);
-  } catch {
-    return false;
+function getWorker(): Worker {
+  if (!workerInstance) {
+    workerInstance = new Worker(new URL('../workers/aiWorker.ts', import.meta.url), {
+      type: 'module',
+    });
   }
+  return workerInstance;
+}
+
+export function isBrowserModelLoaded(hfModelId: string): boolean {
+  return loadedBrowserModelIds.has(hfModelId);
+}
+
+export async function downloadAndLoadBrowserModel(params: {
+  hfModelId: string;
+  task: 'vision-to-text' | 'text-generation';
+  onProgress: (p: ModelLoadProgress) => void;
+}): Promise<{ hardware: string }> {
+  const { hfModelId, task, onProgress } = params;
+  const worker = getWorker();
+  const requestId = `load-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+
+  return new Promise((resolve, reject) => {
+    const handleMessage = (event: MessageEvent) => {
+      const msg = event.data as {
+        type: string;
+        requestId: string;
+        file?: string;
+        progress?: number;
+        status?: string;
+        hardware?: string;
+        message?: string;
+      };
+      if (msg.requestId !== requestId) return;
+
+      if (msg.type === 'progress') {
+        onProgress({
+          file: msg.file ?? hfModelId,
+          progress: msg.progress ?? 0,
+          status: msg.status ?? 'downloading',
+        });
+      } else if (msg.type === 'loaded') {
+        worker.removeEventListener('message', handleMessage);
+        loadedBrowserModelIds.add(hfModelId);
+        resolve({ hardware: msg.hardware ?? 'WASM' });
+      } else if (msg.type === 'error') {
+        worker.removeEventListener('message', handleMessage);
+        reject(new Error(msg.message ?? 'Failed to download/load model.'));
+      }
+    };
+
+    worker.addEventListener('message', handleMessage);
+    worker.postMessage({ type: 'load', requestId, hfModelId, task });
+  });
 }
 
 export async function runBrowserLocalInference(params: {
@@ -54,7 +80,6 @@ export async function runBrowserLocalInference(params: {
   temperature: number;
   maxTokens: number;
   signal: AbortSignal;
-  onProgress: (p: ModelLoadProgress) => void;
   onToken: (partialText: string) => void;
 }): Promise<GenerationResult> {
   const {
@@ -66,169 +91,65 @@ export async function runBrowserLocalInference(params: {
     temperature,
     maxTokens,
     signal,
-    onProgress,
     onToken,
   } = params;
 
-  const hasWebGpu = await detectWebGpuSupport();
-  const device = hasWebGpu ? 'webgpu' : 'wasm';
-  const dtype = hasWebGpu ? 'q4' : 'q4';
+  const worker = getWorker();
+  const requestId = `gen-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 
-  const progressCallback = (info: Record<string, unknown>) => {
-    const status = typeof info.status === 'string' ? info.status : 'loading';
-    const file = typeof info.file === 'string' ? info.file : hfModelId;
-    const progress = typeof info.progress === 'number' ? info.progress : 0;
-    onProgress({ file, progress, status });
-  };
-
-  if (task === 'vision-to-text') {
-    let cached = loadedVisionModels.get(hfModelId);
-    if (!cached) {
-      const [processor, model] = await Promise.all([
-        AutoProcessor.from_pretrained(hfModelId, {
-          progress_callback: progressCallback,
-        }),
-        AutoModelForImageTextToText.from_pretrained(hfModelId, {
-          dtype: hasWebGpu ? { embed_tokens: 'fp16', vision_encoder: 'q4', decoder_model_merged: 'q4' } : 'q4',
-          device,
-          progress_callback: progressCallback,
-        }),
-      ]);
-      cached = { model, processor };
-      loadedVisionModels.set(hfModelId, cached);
-    }
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      worker.removeEventListener('message', handleMessage);
+      reject(new DOMException('Aborted', 'AbortError'));
+    };
 
     if (signal.aborted) {
-      throw new DOMException('Aborted', 'AbortError');
+      onAbort();
+      return;
     }
+    signal.addEventListener('abort', onAbort, { once: true });
 
-    const { model, processor } = cached;
-    const effectivePrompt = systemInstruction
-      ? `${systemInstruction}\n\nProblem:\n${prompt}`
-      : prompt;
-    const messages = [
-      {
-        role: 'user',
-        content: attachment
-          ? [{ type: 'image' }, { type: 'text', text: effectivePrompt }]
-          : [{ type: 'text', text: effectivePrompt }],
-      },
-    ];
-
-    const formattedText = processor.apply_chat_template(messages, {
-      add_generation_prompt: true,
-    });
-
-    const inputs = attachment
-      ? await processor(formattedText, [await RawImage.read(attachment.dataUrl)])
-      : await processor(formattedText);
-
-    let accumulated = '';
-    const startTime = performance.now();
-
-    const streamer = processor.tokenizer
-      ? new TextStreamer(processor.tokenizer, {
-          skip_prompt: true,
-          skip_special_tokens: true,
-          callback_function: (tokenText: string) => {
-            if (signal.aborted) return;
-            accumulated += tokenText;
-            onToken(accumulated);
-          },
-        })
-      : undefined;
-
-    const outputs = await model.generate({
-      ...inputs,
-      max_new_tokens: maxTokens,
-      do_sample: temperature > 0.05,
-      temperature: Math.max(temperature, 0.1),
-      ...(streamer ? { streamer } : {}),
-    });
-
-    const durationMs = Math.max(1, Math.round(performance.now() - startTime));
-    if (!accumulated.trim() && Array.isArray(outputs)) {
-      const decoded = processor.batch_decode(outputs, { skip_special_tokens: true });
-      accumulated = Array.isArray(decoded) ? decoded.join('\n') : String(decoded);
-    }
-
-    const approxTokens = Math.max(1, Math.round(accumulated.length / 4));
-    const tokensPerSec = Number(((approxTokens / durationMs) * 1000).toFixed(1));
-
-    return {
-      text: accumulated.trim() || 'Model returned an empty response.',
-      durationMs,
-      tokensPerSec,
-    };
-  }
-
-  // Text-generation pipeline
-  let generator = loadedTextPipelines.get(hfModelId);
-  if (!generator) {
-    generator = await pipeline('text-generation', hfModelId, {
-      dtype,
-      device,
-      progress_callback: progressCallback,
-    });
-    loadedTextPipelines.set(hfModelId, generator);
-  }
-
-  if (signal.aborted) {
-    throw new DOMException('Aborted', 'AbortError');
-  }
-
-  const chatMessages = [
-    {
-      role: 'system',
-      content:
-        systemInstruction ||
-        'You are a concise, helpful offline AI assistant running locally.',
-    },
-    { role: 'user', content: prompt },
-  ];
-
-  let accumulated = '';
-  const startTime = performance.now();
-
-  const streamer = new TextStreamer(generator.tokenizer, {
-    skip_prompt: true,
-    skip_special_tokens: true,
-    callback_function: (tokenText: string) => {
-      if (signal.aborted) return;
-      accumulated += tokenText;
-      onToken(accumulated);
-    },
-  });
-
-  const result = await generator(chatMessages, {
-    max_new_tokens: maxTokens,
-    do_sample: temperature > 0.05,
-    temperature: Math.max(temperature, 0.1),
-    streamer,
-  });
-
-  const durationMs = Math.max(1, Math.round(performance.now() - startTime));
-
-  if (!accumulated.trim() && Array.isArray(result) && result.length > 0) {
-    const first = result[0] as { generated_text?: unknown };
-    if (Array.isArray(first.generated_text)) {
-      const lastMsg = first.generated_text[first.generated_text.length - 1] as {
-        content?: string;
+    const handleMessage = (event: MessageEvent) => {
+      const msg = event.data as {
+        type: string;
+        requestId: string;
+        text?: string;
+        durationMs?: number;
+        tokensPerSec?: number;
+        message?: string;
       };
-      accumulated = lastMsg?.content ?? '';
-    } else if (typeof first.generated_text === 'string') {
-      accumulated = first.generated_text;
-    }
-  }
+      if (msg.requestId !== requestId) return;
 
-  const approxTokens = Math.max(1, Math.round(accumulated.length / 4));
-  const tokensPerSec = Number(((approxTokens / durationMs) * 1000).toFixed(1));
+      if (msg.type === 'token' && msg.text) {
+        onToken(msg.text);
+      } else if (msg.type === 'complete') {
+        signal.removeEventListener('abort', onAbort);
+        worker.removeEventListener('message', handleMessage);
+        resolve({
+          text: msg.text ?? '',
+          durationMs: msg.durationMs ?? 1,
+          tokensPerSec: msg.tokensPerSec ?? 0,
+        });
+      } else if (msg.type === 'error') {
+        signal.removeEventListener('abort', onAbort);
+        worker.removeEventListener('message', handleMessage);
+        reject(new Error(msg.message ?? 'Inference failed.'));
+      }
+    };
 
-  return {
-    text: accumulated.trim() || 'Model returned an empty response.',
-    durationMs,
-    tokensPerSec,
-  };
+    worker.addEventListener('message', handleMessage);
+    worker.postMessage({
+      type: 'generate',
+      requestId,
+      hfModelId,
+      task,
+      prompt,
+      systemInstruction,
+      imageDataUrl: attachment?.dataUrl,
+      temperature,
+      maxTokens,
+    });
+  });
 }
 
 export async function fetchOllamaModels(baseUrl: string): Promise<string[]> {
