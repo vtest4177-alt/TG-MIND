@@ -64,7 +64,7 @@ class UnifiedInferenceRouter(private val context: Context) {
         }
         contentList.add(Content.Text(prompt))
         val fullBuilder = StringBuilder()
-        conversation.sendMessageAsync(Contents.of(contentList)).collect { chunkMsg ->
+        conversation.sendMessageStream(Contents.of(contentList)).collect { chunkMsg ->
             val piece = chunkMsg.contents.contents
                 .filterIsInstance<Content.Text>()
                 .joinToString("") { it.text }
