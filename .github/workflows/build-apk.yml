@@ -1,0 +1,66 @@
+name: Build TG MIND AI Offline APK
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21 (required by LiteRT-LM)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android NDK & CMake
+        run: |
+          sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.0.12077973" "cmake;3.22.1"
+
+      - name: Fetch llama.cpp native source for GGUF engine
+        run: |
+          if [ ! -d "android/app/src/main/cpp/llama.cpp" ]; then
+            git clone --depth 1 https://github.com/ggml-org/llama.cpp.git android/app/src/main/cpp/llama.cpp
+            cd android/app/src/main/cpp/llama.cpp && git submodule update --init --recursive
+          fi
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+
+      - name: Build Debug APK
+        working-directory: android
+        run: gradle assembleDebug --no-daemon
+
+      - name: Package APK Artifact
+        run: |
+          cp android/app/build/outputs/apk/debug/app-debug.apk tg-mind-ai-offline-ai.apk
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tg-mind-ai-apk
+          path: tg-mind-ai-offline-ai.apk
+
+      - name: Publish GitHub Release with APK
+        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || github.event_name == 'workflow_dispatch'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ github.run_number }}
+          name: "TG MIND AI v${{ github.run_number }}"
+          body: |
+            Automated TG MIND AI Offline Android APK build.
+            Includes Google LiteRT-LM (gemma-4-E2B-it), llama.cpp GGUF (Llama 3.2 / Qwen2.5-Math / Qwen2.5-VL), Ask Image, and Gauthmath AI Solver.
+          files: tg-mind-ai-offline-ai.apk

@@ -1,42 +1,19 @@
 import React, { useEffect, useState } from 'react';
 import {
   Cpu,
-  Download,
   Home,
   Menu,
+  MessageSquare,
   Moon,
-  PackageCheck,
-  Smartphone,
   Sun,
   X,
 } from 'lucide-react';
 import { EdgeGalleryHomeView } from './components/EdgeGalleryHomeView';
-import { GetApkView } from './components/GetApkView';
 import { LiveStudioView } from './components/LiveStudioView';
 import { ModelHubView } from './components/ModelHubView';
-import { AppBuildConfig, WorkspaceView } from './types/studio';
-import { exportAndroidRepoZip } from './utils/androidRepoGenerator';
+import { WorkspaceView } from './types/studio';
 
-const CONFIG_STORAGE_KEY = 'tgmind_apk_config_v2';
 const THEME_STORAGE_KEY = 'tgmind_theme_v1';
-
-const DEFAULT_CONFIG: AppBuildConfig = {
-  appName: 'TG MIND AI',
-  packageId: 'com.tgmind.offlineai',
-  minSdk: 26,
-  versionName: '1.0.0',
-  enableLiteRT: true,
-  enableLlamaCpp: true,
-  enableVisionCamera: true,
-  enableGauthMathMode: true,
-  enableHfTokenInput: true,
-  selectedModelIds: [
-    'gemma-4-e2b-it',
-    'qwen-2-5-math-1-5b-gguf',
-    'llama-3-2-3b-gguf',
-    'qwen-2-5-vl-3b-gguf',
-  ],
-};
 
 const NAV_ITEMS: Array<{
   id: WorkspaceView;
@@ -44,8 +21,8 @@ const NAV_ITEMS: Array<{
   icon: React.ComponentType<{ className?: string }>;
 }> = [
   { id: 'gallery', label: 'Gallery', icon: Home },
+  { id: 'studio', label: 'Offline AI', icon: MessageSquare },
   { id: 'models', label: 'Models', icon: Cpu },
-  { id: 'get-apk', label: 'Get APK', icon: Smartphone },
 ];
 
 export default function App() {
@@ -54,23 +31,12 @@ export default function App() {
     'general'
   );
   const [drawerOpen, setDrawerOpen] = useState<boolean>(false);
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
-  const [isExportingHeader, setIsExportingHeader] = useState<boolean>(false);
 
   const [isDark, setIsDark] = useState<boolean>(() => {
     try {
       return localStorage.getItem(THEME_STORAGE_KEY) === 'dark';
     } catch {
       return false;
-    }
-  });
-
-  const [buildConfig, setBuildConfig] = useState<AppBuildConfig>(() => {
-    try {
-      const saved = localStorage.getItem(CONFIG_STORAGE_KEY);
-      return saved ? (JSON.parse(saved) as AppBuildConfig) : DEFAULT_CONFIG;
-    } catch {
-      return DEFAULT_CONFIG;
     }
   });
 
@@ -87,42 +53,6 @@ export default function App() {
       // Ignore storage error
     }
   }, [isDark]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(CONFIG_STORAGE_KEY, JSON.stringify(buildConfig));
-    } catch {
-      // Ignore storage quota issues
-    }
-  }, [buildConfig]);
-
-  const showToast = (msg: string) => {
-    setToastMessage(msg);
-    setTimeout(() => {
-      setToastMessage((prev) => (prev === msg ? null : prev));
-    }, 4500);
-  };
-
-  const handleToggleModel = (modelId: string) => {
-    setBuildConfig((prev) => {
-      const exists = prev.selectedModelIds.includes(modelId);
-      const nextIds = exists
-        ? prev.selectedModelIds.filter((id) => id !== modelId)
-        : [...prev.selectedModelIds, modelId];
-      return { ...prev, selectedModelIds: nextIds };
-    });
-  };
-
-  const handleHeaderDownloadZip = async () => {
-    if (isExportingHeader) return;
-    setIsExportingHeader(true);
-    try {
-      const filename = await exportAndroidRepoZip(buildConfig);
-      showToast(`Exported ${filename} — GitHub par upload karke APK build karein.`);
-    } finally {
-      setIsExportingHeader(false);
-    }
-  };
 
   const handleGalleryNavigate = (
     view: WorkspaceView,
@@ -150,7 +80,7 @@ export default function App() {
       >
         <div className="h-16 px-5 border-b border-[#E1E5EC] dark:border-[#262C36] flex items-center justify-between">
           <span className="text-base font-bold text-[#1F2328] dark:text-[#E6EDF3]">
-            {buildConfig.appName}
+            TG MIND AI
           </span>
           <button
             type="button"
@@ -165,9 +95,7 @@ export default function App() {
         <nav className="flex-1 p-3 flex flex-col gap-1">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
-            const isActive =
-              activeView === item.id ||
-              (item.id === 'gallery' && activeView === 'studio');
+            const isActive = activeView === item.id;
             return (
               <button
                 key={item.id}
@@ -220,15 +148,13 @@ export default function App() {
             onClick={() => setActiveView('gallery')}
             className="text-lg font-bold tracking-tight text-[#1F2328] dark:text-[#E6EDF3] whitespace-nowrap shrink-0"
           >
-            {buildConfig.appName}
+            TG MIND AI
           </button>
         </div>
 
         <nav className="hidden md:flex items-center gap-7 text-sm font-medium">
           {NAV_ITEMS.map((item) => {
-            const isActive =
-              activeView === item.id ||
-              (item.id === 'gallery' && activeView === 'studio');
+            const isActive = activeView === item.id;
             return (
               <button
                 key={item.id}
@@ -246,23 +172,15 @@ export default function App() {
           })}
         </nav>
 
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
             onClick={() => setIsDark((prev) => !prev)}
             aria-label="Toggle dark mode"
-            className="p-2 rounded-full hover:bg-[#F1F4F9] dark:hover:bg-[#21262D] text-[#5F6368] dark:text-[#9AA0A6]"
+            className="px-3 py-1.5 rounded-full bg-[#F1F4F9] dark:bg-[#21262D] hover:bg-[#E8F0FE] dark:hover:bg-[#1D2D49] text-xs font-medium text-[#1F2328] dark:text-[#E6EDF3] flex items-center gap-1.5 whitespace-nowrap"
           >
-            {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-          </button>
-          <button
-            type="button"
-            onClick={handleHeaderDownloadZip}
-            disabled={isExportingHeader}
-            className="px-4 py-2 bg-[#0B57D0] hover:bg-[#0842A0] dark:bg-[#A8C7FA] dark:hover:bg-[#8AB4F8] disabled:opacity-50 text-white dark:text-[#062E6F] text-xs font-semibold rounded-full flex items-center gap-2 transition-colors whitespace-nowrap shrink-0"
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span>{isExportingHeader ? 'Packaging...' : 'Download APK (.zip)'}</span>
+            {isDark ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+            <span>{isDark ? 'Light' : 'Dark'}</span>
           </button>
         </div>
       </header>
@@ -270,11 +188,7 @@ export default function App() {
       {/* Main Content Viewport */}
       <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1280px] w-full mx-auto">
         {activeView === 'gallery' && (
-          <EdgeGalleryHomeView
-            config={buildConfig}
-            onNavigate={handleGalleryNavigate}
-            onDownloadZip={handleHeaderDownloadZip}
-          />
+          <EdgeGalleryHomeView onNavigate={handleGalleryNavigate} />
         )}
 
         {activeView === 'studio' && (
@@ -286,33 +200,13 @@ export default function App() {
 
         {activeView === 'models' && (
           <ModelHubView
-            selectedModelIds={buildConfig.selectedModelIds}
-            onToggleModel={handleToggleModel}
-            onGoToGetApk={() => setActiveView('get-apk')}
-          />
-        )}
-
-        {activeView === 'get-apk' && (
-          <GetApkView
-            config={buildConfig}
-            onChangeConfig={setBuildConfig}
-            onDownloadZip={handleHeaderDownloadZip}
-            onExportSuccess={(filename) =>
-              showToast(`Exported ${filename} — upload to GitHub Actions to build your .apk.`)
-            }
+            onOpenStudio={(preset) => {
+              setStudioPreset(preset);
+              setActiveView('studio');
+            }}
           />
         )}
       </main>
-
-      {/* Completion Toast */}
-      {toastMessage && (
-        <div className="fixed bottom-5 right-5 z-50 max-w-md bg-white dark:bg-[#161B22] border border-[#0B57D0]/40 dark:border-[#A8C7FA]/40 rounded-2xl px-4 py-3 shadow-lg flex items-center gap-3">
-          <PackageCheck className="w-4 h-4 text-[#0B57D0] dark:text-[#A8C7FA] shrink-0" />
-          <p className="text-xs text-[#1F2328] dark:text-[#E6EDF3] leading-relaxed">
-            {toastMessage}
-          </p>
-        </div>
-      )}
     </div>
   );
 }

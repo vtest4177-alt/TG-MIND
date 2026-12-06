@@ -1,4 +1,4 @@
-export type WorkspaceView = 'gallery' | 'studio' | 'models' | 'get-apk';
+export type WorkspaceView = 'gallery' | 'studio' | 'models';
 
 export type ModelEngine = 'litert' | 'gguf';
 
@@ -38,25 +38,6 @@ export interface BrowserModelOption {
   approxSizeMb: number;
   supportsVision: boolean;
   summary: string;
-}
-
-export interface AppBuildConfig {
-  appName: string;
-  packageId: string;
-  minSdk: number;
-  versionName: string;
-  enableLiteRT: boolean;
-  enableLlamaCpp: boolean;
-  enableVisionCamera: boolean;
-  enableGauthMathMode: boolean;
-  enableHfTokenInput: boolean;
-  selectedModelIds: string[];
-}
-
-export interface GeneratedRepoFile {
-  path: string;
-  language: 'kotlin' | 'yaml' | 'xml' | 'json' | 'cpp' | 'cmake' | 'markdown' | 'gradle';
-  content: string;
 }
 
 export type InferenceBackendMode = 'browser-local' | 'ollama-local';

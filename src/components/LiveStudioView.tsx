@@ -70,6 +70,14 @@ function createSampleMathImage(): ChatAttachment {
   };
 }
 
+function pickInitialBrowserModel(preset: 'general' | 'vision' | 'gauthmath') {
+  if (preset === 'vision') return BROWSER_MODELS[0];
+  const preferred = BROWSER_MODELS[1];
+  if (isBrowserModelLoaded(preferred.hfModelId)) return preferred;
+  const anyLoaded = BROWSER_MODELS.find((m) => isBrowserModelLoaded(m.hfModelId));
+  return anyLoaded ?? preferred;
+}
+
 export const LiveStudioView: React.FC<LiveStudioViewProps> = ({
   initialPreset = 'general',
   onBackHome,
@@ -79,7 +87,7 @@ export const LiveStudioView: React.FC<LiveStudioViewProps> = ({
     initialPreset === 'gauthmath' ? 'gauthmath' : 'general'
   );
   const [selectedBrowserModelId, setSelectedBrowserModelId] = useState<string>(
-    initialPreset === 'vision' ? BROWSER_MODELS[0].id : BROWSER_MODELS[1].id
+    () => pickInitialBrowserModel(initialPreset).id
   );
 
   const activeBrowserModel =
@@ -109,8 +117,7 @@ export const LiveStudioView: React.FC<LiveStudioViewProps> = ({
 
   useEffect(() => {
     setSolverMode(initialPreset === 'gauthmath' ? 'gauthmath' : 'general');
-    const nextModel =
-      initialPreset === 'vision' ? BROWSER_MODELS[0] : BROWSER_MODELS[1];
+    const nextModel = pickInitialBrowserModel(initialPreset);
     setSelectedBrowserModelId(nextModel.id);
     setModelReady(isBrowserModelLoaded(nextModel.hfModelId));
   }, [initialPreset]);
@@ -333,6 +340,20 @@ export const LiveStudioView: React.FC<LiveStudioViewProps> = ({
         </div>
 
         <div className="flex items-center gap-2">
+          {backendMode === 'ollama-local' && ollamaConnected && ollamaModels.length > 0 && (
+            <select
+              value={selectedOllamaModel}
+              onChange={(e) => setSelectedOllamaModel(e.target.value)}
+              aria-label="Select Ollama model"
+              className="h-8 bg-[#F1F4F9] dark:bg-[#0E1117] border border-[#E1E5EC] dark:border-[#262C36] rounded-full px-3 text-xs font-mono text-[#1F2328] dark:text-[#E6EDF3]"
+            >
+              {ollamaModels.map((m) => (
+                <option key={m} value={m}>
+                  {m}
+                </option>
+              ))}
+            </select>
+          )}
           <div className="flex items-center gap-1 p-1 bg-[#F1F4F9] dark:bg-[#0E1117] rounded-full">
             <button
               type="button"
